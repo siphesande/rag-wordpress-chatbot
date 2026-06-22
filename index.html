@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to Create a RAG AI Chatbot Agent on WordPress</title>
+<meta name="description" content="A short, beginner-friendly guide to building a Retrieval-Augmented Generation (RAG) chatbot on WordPress using Neuron AI and Google Gemini.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#13233A; --text:#2A3242; --muted:#5C6573;
+  --paper:#FBFAF7; --line:#E6E1D6; --code-bg:#13233A; --code-fg:#E7ECF3;
+  --signal:#B8430F; --accent:#1D7A53;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--paper);color:var(--text);
+  font-family:"Inter",system-ui,sans-serif;line-height:1.7;
+}
+.wrap{max-width:720px;margin:0 auto;padding:48px 22px 80px}
+header.post{border-bottom:3px solid var(--signal);padding-bottom:22px;margin-bottom:34px}
+.eyebrow{font-size:12px;letter-spacing:2px;text-transform:uppercase;color:var(--signal);font-weight:600}
+h1{font-family:"Newsreader",Georgia,serif;font-weight:600;font-size:34px;line-height:1.18;color:var(--ink);margin:10px 0 6px}
+.meta{font-size:14px;color:var(--muted)}
+h2{font-family:"Newsreader",Georgia,serif;font-weight:600;font-size:23px;color:var(--ink);margin:38px 0 10px}
+p{margin:14px 0}
+a{color:var(--signal)}
+strong{color:var(--ink)}
+ul{margin:14px 0;padding-left:22px}
+li{margin:7px 0}
+code{font-family:"JetBrains Mono",monospace;font-size:.9em;background:#EFEBE0;border-radius:4px;padding:1px 5px;color:var(--signal)}
+pre{background:var(--code-bg);color:var(--code-fg);border-radius:10px;padding:16px 18px;overflow-x:auto;margin:18px 0;line-height:1.5}
+pre code{background:none;color:inherit;padding:0;font-size:13px}
+hr{border:0;border-top:1px solid var(--line);margin:34px 0}
+footer{margin-top:46px;padding-top:20px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<article class="wrap">
+<header class="post">
+  <div class="eyebrow">Tutorial</div>
+  <h1>How to Create a RAG AI Chatbot Agent on WordPress</h1>
+  <div class="meta">A short, practical guide · using Neuron AI + Google Gemini</div>
+</header>
+
+<p>I recently added an AI chatbot to my WordPress site that answers questions using my own articles instead of making things up. The trick is <strong>RAG</strong> — Retrieval-Augmented Generation — and on PHP you can build it with <a href="https://neuron-ai.dev">Neuron AI</a>, which is basically the PHP equivalent of LangChain. Here's the short version of how it works.</p>
+
+<h2>What RAG actually does</h2>
+<p>A normal chatbot only knows what the language model was trained on. A RAG chatbot does one extra step first: it <strong>searches your own content</strong>, grabs the most relevant pieces, and hands them to the model as context. So the answers come from <em>your</em> site, with real links, and the bot can honestly say "I don't know" when your content doesn't cover something.</p>
+<p>You need three ingredients: an LLM to write the reply, an embeddings model to turn text into searchable vectors, and a vector store to keep those vectors in.</p>
+
+<h2>Step 1 — Install Neuron AI</h2>
+<p>From your theme or plugin folder:</p>
+<pre><code>composer require neuron-core/neuron-ai</code></pre>
+<p>Then load Composer's autoloader in your <code>functions.php</code>:</p>
+<pre><code>require_once get_template_directory() . '/vendor/autoload.php';</code></pre>
+
+<h2>Step 2 — Build the agent</h2>
+<p>Extend Neuron's <code>RAG</code> class and tell it which provider, embeddings, and store to use. I used Google Gemini for both the model and the embeddings:</p>
+<pre><code>class SupportChatAgent extends \NeuronAI\RAG\RAG {
+
+    protected function provider(): \NeuronAI\Providers\AIProviderInterface {
+        return new \NeuronAI\Providers\Gemini\Gemini(
+            key: GEMINI_API_KEY,
+            model: 'gemini-2.5-flash-lite'
+        );
+    }
+
+    protected function embeddings(): \NeuronAI\RAG\Embeddings\EmbeddingsProviderInterface {
+        return new \NeuronAI\RAG\Embeddings\GeminiEmbeddingsProvider(
+            key: GEMINI_API_KEY,
+            model: 'gemini-embedding-001'
+        );
+    }
+
+    protected function vectorStore(): \NeuronAI\RAG\VectorStore\VectorStoreInterface {
+        return new \NeuronAI\RAG\VectorStore\FileVectorStore(
+            directory: wp_upload_dir()['basedir'] . '/neuron-vectors',
+            topK: 5
+        );
+    }
+
+    public function instructions(): string {
+        return "You are a friendly assistant. Answer using the retrieved "
+             . "article excerpts. If they don't cover the question, say so.";
+    }
+}</code></pre>
+<p>Keep your API key in <code>wp-config.php</code>, never in the theme.</p>
+
+<h2>Step 3 — Index your content</h2>
+<p>The store starts empty, so you have to feed your pages and posts into it once. Pull each item's text, split it into chunks, wrap each chunk in a <code>Document</code>, and let the agent embed and store them:</p>
+<pre><code>$docs = [];
+foreach ( get_posts( ['numberposts' => -1] ) as $post ) {
+    $text = wp_strip_all_tags( $post->post_content );
+    $docs[] = new \NeuronAI\RAG\Document( $post->post_title . ' — ' . $text );
+}
+
+SupportChatAgent::make()->addDocuments( $docs );</code></pre>
+<p>Run this from an admin button whenever your content changes. (Tip: index in small batches on shared hosting — embedding everything in one request can hit memory or time limits.)</p>
+
+<h2>Step 4 — Wire up an endpoint</h2>
+<p>Expose the agent through a simple AJAX action the front end can call:</p>
+<pre><code>add_action( 'wp_ajax_nopriv_my_chat', 'my_chat' );
+add_action( 'wp_ajax_my_chat', 'my_chat' );
+
+function my_chat() {
+    $message = sanitize_text_field( $_POST['message'] ?? '' );
+    $agent   = SupportChatAgent::make();
+    $reply   = $agent->chat( new \NeuronAI\Chat\Messages\UserMessage( $message ) );
+
+    wp_send_json( [ 'reply' => $reply->getMessage()->getContent() ] );
+}</code></pre>
+<p>When you call <code>chat()</code>, the agent automatically searches the store, injects the matching chunks, and generates a grounded answer.</p>
+
+<h2>Step 5 — Add the widget</h2>
+<p>The front end is just a small chat box that POSTs the message to your endpoint and prints the reply. A bit of JavaScript in your theme's script file is enough — no framework required.</p>
+
+<h2>A few hard-won tips</h2>
+<ul>
+<li><strong>Validate input</strong> before it reaches the model (length limits, block links/spam).</li>
+<li><strong>Always have a fallback</strong> — if the agent throws, call the model directly so visitors still get a reply.</li>
+<li><strong>Watch your store size.</strong> Big embeddings (thousands of dimensions × many chunks) can be heavy to load on cheap hosting; index only what you need.</li>
+<li><strong>Log everything</strong> to <code>debug.log</code> so you can see whether an answer came from RAG or the fallback.</li>
+</ul>
+
+<hr>
+<p>That's the whole shape of it: install Neuron, point it at Gemini and a vector store, index your content, and expose a chat endpoint. Once it's running, your WordPress site has an assistant that actually knows your site.</p>
+
+<footer>Written by the team at The Wall News.</footer>
+</article>
+</body>
+</html>
